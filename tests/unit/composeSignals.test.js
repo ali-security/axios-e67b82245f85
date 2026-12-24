@@ -37,4 +37,44 @@ describe('helpers::composeSignals', () => {
 
     assert.strictEqual(signal, undefined);
   });
+
+  it('ignores a shared unsubscribe member during signal cleanup', async function () {
+    var controller = new AbortController();
+    var calls = 0;
+    Object.defineProperty(Object.prototype, 'unsubscribe', {
+      configurable: true,
+      writable: true,
+      value: function () {
+        calls++;
+      },
+    });
+    try {
+      var signal = composeSignals([controller.signal]);
+      signal.unsubscribe();
+      await new Promise(function (resolve) {
+        setImmediate(resolve);
+      });
+      assert.strictEqual(calls, 0);
+      controller.abort();
+      assert.strictEqual(signal.aborted, false);
+    } finally {
+      delete Object.prototype.unsubscribe;
+    }
+  });
+
+  it('retains an explicitly supplied signal cleanup method', async function () {
+    var controller = new AbortController();
+    var calls = 0;
+    controller.signal.unsubscribe = function (listener) {
+      calls++;
+      this.removeEventListener('abort', listener);
+    };
+    var signal = composeSignals([controller.signal]);
+    signal.unsubscribe();
+    signal.unsubscribe();
+    await new Promise(function (resolve) {
+      setImmediate(resolve);
+    });
+    assert.strictEqual(calls, 1);
+  });
 });
