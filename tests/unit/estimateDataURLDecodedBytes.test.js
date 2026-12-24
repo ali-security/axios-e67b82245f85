@@ -7,6 +7,29 @@ describe('estimateDataURLDecodedBytes', () => {
     assert.strictEqual(estimateDataURLDecodedBytes('http://example.com'), 0);
   });
 
+  it('should follow the protocol case rules of the decoder', () => {
+    ['DATA:', 'DaTa:'].forEach((scheme) => {
+      assert.strictEqual(estimateDataURLDecodedBytes(scheme + 'text/plain,payload'), 0);
+    });
+    assert.strictEqual(estimateDataURLDecodedBytes('data:text/plain,payload'), 7);
+  });
+
+  it('should only treat a trailing base64 parameter as an encoding', () => {
+    assert.strictEqual(estimateDataURLDecodedBytes('data:text/plain;BASE64=x;,abcd'), 4);
+    assert.strictEqual(estimateDataURLDecodedBytes('data:text/plain;base64note=x;,abcd'), 4);
+    assert.strictEqual(estimateDataURLDecodedBytes('data:text/plain;BASE64,abcd'), 4);
+    assert.strictEqual(estimateDataURLDecodedBytes('data:text/plain;base64,YWJjZA=='), 4);
+  });
+
+  it('should count partial base64 groups', () => {
+    ['TQ', 'TWE', 'TWFu', 'TQ=='].forEach((encoded) => {
+      assert.strictEqual(
+        estimateDataURLDecodedBytes('data:text/plain;base64,' + encoded),
+        Buffer.from(encoded, 'base64').length
+      );
+    });
+  });
+
   it('should calculate length for simple non-base64 data URL', () => {
     const url = 'data:,Hello';
     assert.strictEqual(estimateDataURLDecodedBytes(url), Buffer.byteLength('Hello', 'utf8'));
