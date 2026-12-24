@@ -568,3 +568,48 @@ describe('requests (vitest browser)', () => {
     expect(abortListenerCount).toBe(0);
   });
 });
+
+describe('slash-only baseURL (vitest browser)', () => {
+  const URLS = [
+    '\\\\other.example/users',
+    '/\\other.example/users',
+    '\t/other.example/users',
+    '//other.example/users',
+  ];
+
+  beforeEach(() => {
+    requests = [];
+    OriginalXMLHttpRequest = window.XMLHttpRequest;
+    window.XMLHttpRequest = MockXMLHttpRequest;
+  });
+
+  afterEach(() => {
+    window.XMLHttpRequest = OriginalXMLHttpRequest;
+    vi.restoreAllMocks();
+  });
+
+  it.each(URLS)('keeps the xhr request for %j on the current origin', async (url) => {
+    const promise = axios.get(url, { adapter: 'xhr', baseURL: '/', allowAbsoluteUrls: false });
+
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    const request = requests[0];
+    request.respondWith({ status: 200 });
+    await promise;
+
+    expect(new URL(request.url, window.location.href).origin).toBe(window.location.origin);
+  });
+
+  it.each(URLS)('keeps the fetch request for %j on the current origin', async (url) => {
+    const fetch = vi.fn(async () => new Response('ok'));
+
+    await axios.get(url, {
+      adapter: 'fetch',
+      env: { fetch },
+      baseURL: '/',
+      allowAbsoluteUrls: false,
+    });
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(new URL(fetch.mock.calls[0][0].url).origin).toBe(window.location.origin);
+  });
+});
