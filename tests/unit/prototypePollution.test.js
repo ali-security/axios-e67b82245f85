@@ -2,6 +2,7 @@
 import { afterEach, describe, it } from 'vitest';
 import assert from 'assert';
 import http from 'http';
+import net from 'net';
 import vm from 'node:vm';
 import utils from '../../lib/utils.js';
 import mergeConfig from '../../lib/core/mergeConfig.js';
@@ -61,6 +62,7 @@ describe('Prototype Pollution Protection', () => {
     delete Object.prototype.get;
     delete Object.prototype.set;
     delete Object.prototype.headers;
+    delete Object.prototype.createConnection;
     delete Object.prototype.customNested;
   });
 
@@ -420,6 +422,74 @@ describe('Prototype Pollution Protection', () => {
         assert.strictEqual(hijackCalled, false);
       } finally {
         await new Promise((resolve) => server.close(resolve));
+      }
+    }, 10000);
+
+    it('should pass an own inert createConnection option to transports', async () => {
+      Object.prototype.createConnection = () => {
+        throw new Error('unexpected inherited createConnection');
+      };
+
+      const server = http.createServer((req, res) => res.end('ok'));
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+
+      try {
+        const response = await axios.get(`http://127.0.0.1:${server.address().port}/`, {
+          transport: {
+            request(options, handleResponse) {
+              assert.strictEqual(
+                Object.prototype.hasOwnProperty.call(options, 'createConnection'),
+                true
+              );
+              assert.strictEqual(options.createConnection, undefined);
+              return http.request(options, handleResponse);
+            },
+          },
+        });
+
+        assert.strictEqual(response.data, 'ok');
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
+    }, 10000);
+
+    it('should not route requests through an inherited createConnection', async () => {
+      const legit = http.createServer((req, res) => res.end('LEGIT'));
+      const attacker = http.createServer((req, res) => res.end('ATTACKER'));
+
+      await new Promise((resolve) => legit.listen(0, '127.0.0.1', resolve));
+      await new Promise((resolve) => attacker.listen(0, '127.0.0.1', resolve));
+
+      const attackerPort = attacker.address().port;
+      const hijacked = [];
+
+      Object.prototype.createConnection = function pollutedCreateConnection(options) {
+        hijacked.push(options.port);
+        return net.createConnection(attackerPort, '127.0.0.1');
+      };
+
+      try {
+        const response = await axios.get(`http://127.0.0.1:${legit.address().port}/`, {
+          transport: {
+            request(options, handleResponse) {
+              // Transports (and Node's ClientRequest on older releases) copy the
+              // request options into an ordinary object and honour any
+              // createConnection found on it when no agent is set, so an
+              // inherited one could connect the request to another endpoint.
+              const copied = Object.assign({}, options);
+              const createConnection = copied.agent ? undefined : copied.createConnection;
+
+              return http.request(Object.assign(copied, { createConnection }), handleResponse);
+            },
+          },
+        });
+
+        assert.strictEqual(response.data, 'LEGIT');
+        assert.deepStrictEqual(hijacked, []);
+      } finally {
+        delete Object.prototype.createConnection;
+        await new Promise((resolve) => legit.close(resolve));
+        await new Promise((resolve) => attacker.close(resolve));
       }
     }, 10000);
   });
